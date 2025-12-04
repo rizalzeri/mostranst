@@ -1,0 +1,71 @@
+pipeline {
+  agent any
+
+  environment {
+    BACKEND_IMAGE_NAME = "mostrans-backend"
+    COMPOSE_PROJECT = "mostrans"
+  }
+
+  options {
+    timestamps()
+    skipDefaultCheckout(false)
+  }
+
+  stages {
+
+    stage('Checkout') {
+      steps {
+        checkout scm
+      }
+    }
+
+    stage('Run only on main') {
+      when {
+        branch 'main'
+      }
+      steps {
+        echo "Running on main branch"
+      }
+    }
+
+    stage('Build Backend Image') {
+      steps {
+        script {
+          def shortSha = sh(returnStdout: true, script: "git rev-parse --short HEAD").trim()
+          env.IMAGE_TAG = shortSha
+          env.FULL_IMAGE = "${BACKEND_IMAGE_NAME}:${IMAGE_TAG}"
+
+          sh """
+            docker build -t ${FULL_IMAGE} .
+          """
+        }
+      }
+    }
+
+    stage('Prepare Network & Deploy') {
+      steps {
+        script {
+          def netName = "${COMPOSE_PROJECT}_net"
+
+          // buat docker network jika belum ada
+          sh """
+            docker network inspect ${netName} >/dev/null 2>&1 || docker network create ${netName}
+          """
+
+          // passing image tag ke docker-compose
+          sh """
+            export BACKEND_IMAGE=${FULL_IMAGE}
+            docker compose up -d --build
+          """
+        }
+      }
+    }
+  }
+
+  post {
+    always {
+      echo "Pruning unused images..."
+      sh "docker image prune -f || true"
+    }
+  }
+}

@@ -1,0 +1,66 @@
+pipeline {
+    agent any
+
+    environment {
+        FRONTEND_REPO = "https://gitlab.com/rizalzeri/devops-mostrans-frontend.git"
+        FRONTEND_DIR  = "frontend"
+    }
+
+    triggers {
+        pollSCM('@daily')
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                git branch: 'main', url: "${FRONTEND_REPO}"
+            }
+        }
+
+        stage('Build Frontend Image') {
+            steps {
+                script {
+                    sh 'ls -la nginx.conf || echo "nginx.conf not found"'
+                    COMMIT = sh(script: "git rev-parse --short HEAD", returnStdout: true).trim()
+                    // build dev target so image runs npm start (dev server)
+                    sh """
+                        docker build --target dev -t mostrans-frontend:${COMMIT} .
+                    """
+                }
+            }
+        }
+
+        stage('Deploy with Docker Compose') {
+            steps {
+                script {
+                    sh '''
+                        export FRONTEND_IMAGE=mostrans-frontend:''' + COMMIT + '''
+                        docker compose down || true
+                        docker compose up -d --build frontend nginx
+                    '''
+                }
+            }
+        }
+
+        stage('Verify') {
+            steps {
+                script {
+                    // jangan gunakan sleep panjang, tapi beri sedikit jeda
+                    sh '''
+                        echo "Testing connection to frontend dev server on port 3000..."
+                        curl -f http://localhost:3000/ || (echo "Failed to connect on 3000" && docker ps --format "table {{.Names}}\t{{.Image}}\t{{.Status}}")
+                        echo "Logs (frontend):"
+                        docker logs $(docker ps -qf "name=frontend") --tail 50 || true
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            echo "Cleanup old images..."
+            sh "docker image prune -f"
+        }
+    }
+}
